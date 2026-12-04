@@ -1,74 +1,94 @@
-use serde::{Deserialize, Serialize};
-use std::process::Command;
+//! Firewall summary from nftables (or iptables) when readable by this user.
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct FirewallState {
-    pub backend: Option<String>,
-    pub readable: bool,
-    pub summary: Vec<String>,
-}
+use crate::model::{Firewall, SectionState, SectionStatus};
+use crate::process::{self, RunError};
 
-pub fn detect() -> FirewallState {
-    let mut st = FirewallState::default();
-
-    if command_exists("nft") {
-        if let Ok(out) = Command::new("nft").args(["list", "ruleset"]).output() {
-            st.backend = Some("nftables".into());
-            if out.status.success() {
+pub fn collect() -> (Firewall, SectionStatus) {
+    let mut st = Firewall::default();
+    let nft = if process::command_exists("nft") {
+        st.backend = Some("nftables".into());
+        match process::run_text("nft", &["list", "ruleset"]) {
+            Ok(text) => {
                 st.readable = true;
-                let text = String::from_utf8_lossy(&out.stdout);
-                st.summary
-                    .push(format!("nft ruleset lines: {}", text.lines().count()));
-                for line in text
-                    .lines()
-                    .filter(|l| {
-                        let t = l.trim();
-                        t.starts_with("table ") || t.starts_with("chain ")
-                    })
-                    .take(30)
-                {
-                    st.summary.push(line.trim().to_string());
-                }
-                return st;
-            } else {
-                st.summary.push(format!(
-                    "nft present but not readable: {}",
-                    String::from_utf8_lossy(&out.stderr)
-                        .trim()
-                        .chars()
-                        .take(200)
-                        .collect::<String>()
-                ));
+                summarise_nft(&text, &mut st.summary);
+                return (st, SectionStatus::ok("nft list ruleset"));
             }
+            Err(e) => Some(e),
         }
-    }
-
-    if command_exists("iptables") {
-        if let Ok(out) = Command::new("iptables").args(["-S"]).output() {
-            st.backend = Some(st.backend.take().unwrap_or_else(|| "iptables".into()));
-            if out.status.success() {
+    } else {
+        None
+    };
+    if process::command_exists("iptables") {
+        st.backend.get_or_insert_with(|| "iptables".into());
+        match process::run_text("iptables", &["-S"]) {
+            Ok(text) => {
                 st.readable = true;
-                let text = String::from_utf8_lossy(&out.stdout);
                 st.summary
                     .push(format!("iptables -S lines: {}", text.lines().count()));
-                for line in text.lines().take(40) {
-                    st.summary.push(line.to_string());
-                }
-            } else {
-                st.summary
-                    .push("iptables present but not readable (need root?)".into());
+                st.summary.extend(
+                    text.lines()
+                        .filter(|l| l.starts_with("-P "))
+                        .map(String::from),
+                );
+                return (st, SectionStatus::ok("iptables -S"));
             }
+            Err(e) => return (st, unreadable(nft, Some(e))),
         }
     }
-
-    if st.backend.is_none() {
-        st.summary.push("no nft/iptables detected in PATH".into());
+    match nft {
+        Some(e) => (st, unreadable(Some(e), None)),
+        None => (
+            st,
+            SectionStatus::with(
+                SectionState::Unavailable,
+                "nft; iptables",
+                "neither nft nor iptables found on PATH",
+            ),
+        ),
     }
-    st
 }
 
-fn command_exists(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|p| p.join(name).is_file()))
-        .unwrap_or(false)
+fn unreadable(nft: Option<RunError>, ipt: Option<RunError>) -> SectionStatus {
+    let mut msg = Vec::new();
+    if let Some(e) = nft {
+        msg.push(format!("nft: {e}"));
+    }
+    if let Some(e) = ipt {
+        msg.push(format!("iptables: {e}"));
+    }
+    SectionStatus::with(
+        SectionState::Failed,
+        "nft list ruleset; iptables -S",
+        format!(
+            "ruleset not readable (usually needs root): {}",
+            msg.join("; ")
+        ),
+    )
+}
+
+pub fn summarise_nft(text: &str, out: &mut Vec<String>) {
+    out.push(format!("nft ruleset lines: {}", text.lines().count()));
+    out.extend(
+        text.lines()
+            .map(str::trim)
+            .filter(|t| {
+                t.starts_with("table ") || t.starts_with("chain ") || t.contains(" policy ")
+            })
+            .take(40)
+            .map(String::from),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn nft_summary() {
+        let mut v = vec![];
+        summarise_nft(
+            "table inet filter {\n chain input {\n  type filter hook input priority 0; policy drop;\n }\n}\n",
+            &mut v,
+        );
+        assert_eq!(v.len(), 4);
+    }
 }
