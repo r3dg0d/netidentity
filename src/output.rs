@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::io::{self, Write};
+use std::io::Write;
 
 #[derive(Clone, Copy)]
 pub struct OutputOpts {
@@ -8,22 +8,35 @@ pub struct OutputOpts {
     pub verbose: bool,
 }
 
+/// Print one complete JSON document on stdout.
 pub fn print_json<T: Serialize>(opts: OutputOpts, value: &T) -> anyhow::Result<()> {
-    if !opts.json {
-        return Ok(());
-    }
     let s = if opts.verbose {
         serde_json::to_string_pretty(value)?
     } else {
         serde_json::to_string(value)?
     };
-    println!("{s}");
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{s}")?;
+    out.flush()?;
     Ok(())
 }
 
+/// One compact JSON object per line (streaming), flushed immediately.
+pub fn print_json_line<T: Serialize>(value: &T) -> anyhow::Result<()> {
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{}", serde_json::to_string(value)?)?;
+    out.flush()?;
+    Ok(())
+}
+
+/// Human text: stdout normally, stderr when --json owns stdout.
 pub fn human(opts: OutputOpts, msg: &str) {
-    if opts.quiet || opts.json {
+    if opts.quiet {
         return;
     }
-    let _ = writeln!(io::stdout().lock(), "{msg}");
+    if opts.json {
+        eprintln!("{msg}");
+    } else {
+        println!("{msg}");
+    }
 }

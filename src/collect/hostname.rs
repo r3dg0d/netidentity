@@ -1,16 +1,21 @@
+use crate::model::{SectionState, SectionStatus};
 use std::fs;
 
-pub fn get_hostname() -> String {
-    if let Ok(h) = fs::read_to_string("/etc/hostname") {
-        let h = h.trim();
-        if !h.is_empty() {
-            return h.to_string();
+pub fn collect() -> (Option<String>, SectionStatus) {
+    for p in ["/proc/sys/kernel/hostname", "/etc/hostname"] {
+        if let Ok(h) = fs::read_to_string(p) {
+            let h = h.trim();
+            if !h.is_empty() {
+                return (Some(h.to_string()), SectionStatus::ok(p));
+            }
         }
     }
-    if let Ok(out) = std::process::Command::new("hostname").output() {
-        if out.status.success() {
-            return String::from_utf8_lossy(&out.stdout).trim().to_string();
-        }
-    }
-    "unknown".into()
+    (
+        None,
+        SectionStatus::with(
+            SectionState::Unavailable,
+            "/proc/sys/kernel/hostname; /etc/hostname",
+            "hostname not readable",
+        ),
+    )
 }

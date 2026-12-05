@@ -1,68 +1,68 @@
-use serde::{Deserialize, Serialize};
+//! mDNS / UPnP exposure hints, derived from the listening-socket list plus the
+//! avahi / miniupnpd service state. Best-effort: no SSDP traffic is sent.
+
+use crate::model::{ListenEntry, MdnsUpnp, SectionState, SectionStatus};
+use crate::process;
 use std::path::Path;
-use std::process::Command;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct MdnsUpnpState {
-    pub avahi_running: Option<bool>,
-    pub mdns_ports_listening: bool,
-    pub upnp_hints: Vec<String>,
-    pub notes: Vec<String>,
-}
-
-pub fn detect() -> MdnsUpnpState {
-    let mut st = MdnsUpnpState {
-        notes: vec!["mDNS/UPnP detection is best-effort without heavy SSDP libraries.".into()],
+pub fn collect(listening: &[ListenEntry], listening_ok: bool) -> (MdnsUpnp, SectionStatus) {
+    let mut st = MdnsUpnp {
+        notes: vec![
+            "Best-effort: based on local sockets and service state; no discovery traffic is sent."
+                .into(),
+        ],
         ..Default::default()
     };
-
-    // avahi
-    if Path::new("/run/avahi-daemon/socket").exists()
-        || Path::new("/var/run/avahi-daemon/socket").exists()
-    {
+    let port = |p: &str| listening.iter().any(|l| l.local.ends_with(p));
+    st.mdns_ports_listening = port(":5353");
+    if port(":1900") {
+        st.upnp_hints.push("udp/1900 bound (SSDP)".into());
+    }
+    if Path::new("/run/avahi-daemon/socket").exists() {
         st.avahi_running = Some(true);
-    } else if command_exists("systemctl") {
-        if let Ok(out) = Command::new("systemctl")
-            .args(["is-active", "avahi-daemon"])
-            .output()
-        {
-            let t = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            st.avahi_running = Some(t == "active");
+    } else if process::command_exists("systemctl") {
+        if let Ok(out) = process::run_output(
+            "systemctl",
+            &systemctl_is_active("avahi-daemon"),
+            process::DEFAULT_TIMEOUT,
+            4096,
+        ) {
+            st.avahi_running = Some(String::from_utf8_lossy(&out.stdout).trim() == "active");
         }
     }
-
-    // port 5353
-    if let Ok(out) = Command::new("ss").args(["-ulnH"]).output() {
-        let text = String::from_utf8_lossy(&out.stdout);
-        st.mdns_ports_listening = text.contains(":5353");
-    }
-
-    // UPnP / IGD hints: listening 1900/udp, miniupnpd unit
-    if let Ok(out) = Command::new("ss").args(["-ulnH"]).output() {
-        let text = String::from_utf8_lossy(&out.stdout);
-        if text.contains(":1900") {
-            st.upnp_hints.push("udp/1900 listening (SSDP)".into());
-        }
-    }
-    if command_exists("systemctl") {
-        if let Ok(out) = Command::new("systemctl")
-            .args(["is-active", "miniupnpd"])
-            .output()
-        {
+    if process::command_exists("systemctl") {
+        if let Ok(out) = process::run_output(
+            "systemctl",
+            &systemctl_is_active("miniupnpd"),
+            process::DEFAULT_TIMEOUT,
+            4096,
+        ) {
             if String::from_utf8_lossy(&out.stdout).trim() == "active" {
                 st.upnp_hints.push("miniupnpd active".into());
             }
         }
     }
-    if Path::new("/etc/miniupnpd").exists() {
-        st.upnp_hints.push("/etc/miniupnpd present".into());
-    }
-
-    st
+    let status = if listening_ok {
+        SectionStatus::ok("listening sockets; avahi socket; systemctl is-active")
+    } else {
+        SectionStatus::with(
+            SectionState::Partial,
+            "avahi socket; systemctl is-active",
+            "listening sockets unavailable, so port 5353/1900 state is unknown",
+        )
+    };
+    (st, status)
 }
 
-fn command_exists(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .map(|paths| std::env::split_paths(&paths).any(|p| p.join(name).is_file()))
-        .unwrap_or(false)
+/// `--no-ask-password`: a missing privilege must never raise a polkit dialog.
+pub fn systemctl_is_active(unit: &str) -> [&str; 3] {
+    ["--no-ask-password", "is-active", unit]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn systemctl_never_asks_for_password() {
+        assert_eq!(super::systemctl_is_active("x")[0], "--no-ask-password");
+    }
 }
