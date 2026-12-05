@@ -5,6 +5,9 @@ use crate::model::{Dns, LinkDns, SectionState, SectionStatus};
 use crate::process;
 use std::path::Path;
 
+/// `--no-ask-password`: a missing privilege must never raise a polkit dialog.
+pub const RESOLVECTL_ARGS: &[&str] = &["--no-ask-password", "dns"];
+
 pub fn collect(resolv_conf: &Path) -> (Dns, SectionStatus) {
     let mut st = Dns::default();
     let text = match std::fs::read_to_string(resolv_conf) {
@@ -24,7 +27,7 @@ pub fn collect(resolv_conf: &Path) -> (Dns, SectionStatus) {
     parse_resolv_conf(&text, &mut st);
     let mut status = SectionStatus::ok(resolv_conf.display().to_string());
     if st.stub_resolved {
-        match process::run_text("resolvectl", &["dns"]) {
+        match process::run_text("resolvectl", RESOLVECTL_ARGS) {
             Ok(t) => {
                 st.per_link = parse_resolvectl_dns(&t);
                 status.source.push_str("; resolvectl dns");
@@ -117,6 +120,11 @@ mod tests {
         assert_eq!(v.len(), 2);
         assert_eq!(v[1].link, "testeth0");
         assert_eq!(v[1].servers.len(), 2);
+    }
+
+    #[test]
+    fn resolvectl_never_asks_for_password() {
+        assert!(RESOLVECTL_ARGS.contains(&"--no-ask-password"));
     }
 
     #[test]

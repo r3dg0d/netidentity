@@ -23,7 +23,7 @@ pub fn collect(listening: &[ListenEntry], listening_ok: bool) -> (MdnsUpnp, Sect
     } else if process::command_exists("systemctl") {
         if let Ok(out) = process::run_output(
             "systemctl",
-            &["is-active", "avahi-daemon"],
+            &systemctl_is_active("avahi-daemon"),
             process::DEFAULT_TIMEOUT,
             4096,
         ) {
@@ -33,7 +33,7 @@ pub fn collect(listening: &[ListenEntry], listening_ok: bool) -> (MdnsUpnp, Sect
     if process::command_exists("systemctl") {
         if let Ok(out) = process::run_output(
             "systemctl",
-            &["is-active", "miniupnpd"],
+            &systemctl_is_active("miniupnpd"),
             process::DEFAULT_TIMEOUT,
             4096,
         ) {
@@ -52,4 +52,17 @@ pub fn collect(listening: &[ListenEntry], listening_ok: bool) -> (MdnsUpnp, Sect
         )
     };
     (st, status)
+}
+
+/// `--no-ask-password`: a missing privilege must never raise a polkit dialog.
+pub fn systemctl_is_active(unit: &str) -> [&str; 3] {
+    ["--no-ask-password", "is-active", unit]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn systemctl_never_asks_for_password() {
+        assert_eq!(super::systemctl_is_active("x")[0], "--no-ask-password");
+    }
 }

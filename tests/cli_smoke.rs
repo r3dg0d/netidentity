@@ -99,6 +99,13 @@ esac
             );
         }
         script(&bin.join("ss"), &format!("{emit}emit {f}/ss.txt\n"));
+        // systemd CLIs: record argv so tests can check --no-ask-password.
+        for tool in ["systemctl", "resolvectl"] {
+            script(
+                &bin.join(tool),
+                &format!("printf '%s\\n' \"$*\" >> {f}/{tool}.log\nexit 3\n"),
+            );
+        }
         script(
             &bin.join("curl"),
             &format!(
@@ -619,6 +626,23 @@ fn vpn_compare_waits_without_touching_vpn() {
     // without a terminal and without --wait it refuses instead of hanging
     let o = e.run(&["--offline", "vpn-compare", "--no-save"]);
     assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn systemd_clis_get_no_ask_password() {
+    let e = Env::new();
+    e.json(&["--json", "--offline", "status"]);
+    let mut checked = 0;
+    for tool in ["systemctl", "resolvectl"] {
+        if let Ok(log) = fs::read_to_string(e.fake.join(format!("{tool}.log"))) {
+            for line in log.lines() {
+                assert!(line.starts_with("--no-ask-password "), "{tool} {line}");
+                checked += 1;
+            }
+        }
+    }
+    // systemctl is-active miniupnpd always runs when systemctl is on PATH
+    assert!(checked >= 1);
 }
 
 #[test]
