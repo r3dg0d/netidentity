@@ -17,6 +17,8 @@
 - stdout output and exports redact public IP/ASN, global addresses, MACs,
   SSIDs, hostname and VPN client detail by default (`--show-sensitive`).
 - All subprocesses are bounded (timeout, output cap, process-group kill).
+- `resolvectl` and `systemctl` are called with `--no-ask-password`, so a
+  missing privilege can never raise a polkit dialog.
 - `nmcli` Wi-Fi query no longer triggers a radio rescan (`--rescan no`).
 
 ### Added

@@ -26,6 +26,9 @@ Runtime tools used when present: `ip` (iproute2, required for addresses,
 routes and `watch`), `ss`, `resolvectl`, `nmcli` / `iw`, `nft` / `iptables`,
 `mullvad`, `tailscale`, `systemctl`, and `curl` (only for the opt-in public
 IP lookup). Missing tools make the matching section `unavailable`, never "empty".
+systemd CLIs are always called with `--no-ask-password`, and only read-only
+queries are made, so netidentity never raises a polkit/password prompt; a
+missing privilege shows up as a failed/unavailable section.
 
 ## Usage
 
